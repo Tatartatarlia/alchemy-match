@@ -133,7 +133,7 @@ export default function App() {
             order={game.order}
             busy={session.busy}
             onRetry={game.retryAlchemy}
-            onNext={game.replaceAlchemyOrder}
+            onNext={game.nextAlchemyOrder}
             onReplace={game.replaceAlchemyOrder}
           />
         ) : (

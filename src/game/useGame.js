@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { cloneBoard, collapse, createBoard, resolveSelection, stabilizeSelection } from './logic.js';
 import { applyOrderElimination, createOrder, retryOrder } from './order.js';
 import { playClearSound, primeSound } from './sound.js';
+import { loadSession, saveSession } from './session.js';
 import { appendRecord, emptyHistory, loadHistory, saveHistory } from './storage.js';
 
 function prefersReducedMotion() {
@@ -61,6 +62,10 @@ function useBoardSession(initialBoard) {
       mode: result.mode,
     });
 
+    const { board: next, pieces } = collapse(snapshot, result.cells);
+    boardRef.current = next;
+    setBoard(next);
+
     const reduced = prefersReducedMotion();
     const clearMs = reduced ? 1 : 240;
     const particles = reduced
@@ -88,9 +93,6 @@ function useBoardSession(initialBoard) {
     });
 
     later(() => {
-      const { board: next, pieces } = collapse(snapshot, result.cells);
-      boardRef.current = next;
-      setBoard(next);
       const maxDrop = pieces.reduce((max, piece) => Math.max(max, piece.toRow - piece.fromRow), 0);
       const fallMs = reduced ? 1 : Math.min(700, 260 + maxDrop * 80);
       setAnim({
@@ -193,23 +195,47 @@ function useBoardSession(initialBoard) {
   };
 }
 
+function freshAlchemy() {
+  const board = createBoard();
+  return {
+    board,
+    startBoard: cloneBoard(board),
+    order: createOrder(),
+  };
+}
+
 export function useGame() {
-  const [mode, setModeState] = useState('practice');
-  const [history, setHistory] = useState(() => loadHistory());
-  const [alchemySetup] = useState(() => {
-    const board = createBoard();
+  const [boot] = useState(() => {
+    const saved = loadSession();
     return {
-      board,
-      startBoard: cloneBoard(board),
-      order: createOrder(),
+      mode: saved?.mode ?? 'practice',
+      practiceBoard: saved?.practiceBoard ?? createBoard(),
+      alchemy: saved?.alchemyBoard
+        ? {
+          board: saved.alchemyBoard,
+          startBoard: saved.startBoard ?? cloneBoard(saved.alchemyBoard),
+          order: saved.order ?? createOrder(),
+        }
+        : freshAlchemy(),
     };
   });
-  const [practiceBoard] = useState(() => createBoard());
-  const [order, setOrder] = useState(alchemySetup.order);
-  const startBoardRef = useRef(alchemySetup.startBoard);
+  const [mode, setModeState] = useState(boot.mode);
+  const [history, setHistory] = useState(() => loadHistory());
+  const [order, setOrder] = useState(boot.alchemy.order);
+  const startBoardRef = useRef(boot.alchemy.startBoard);
 
-  const practice = useBoardSession(practiceBoard);
-  const alchemy = useBoardSession(alchemySetup.board);
+  const practice = useBoardSession(boot.practiceBoard);
+  const alchemy = useBoardSession(boot.alchemy.board);
+
+  useEffect(() => {
+    saveSession({
+      mode,
+      practiceBoard: practice.board,
+      alchemyBoard: alchemy.board,
+      startBoard: startBoardRef.current,
+      order,
+    });
+  }, [mode, practice.board, alchemy.board, order]);
 
   practice.enabledRef.current = true;
   practice.listenerRef.current = (entry) => {
@@ -250,6 +276,12 @@ export function useGame() {
     setOrder((prev) => retryOrder(prev));
   };
 
+  const nextAlchemyOrder = () => {
+    if (alchemy.busy) return;
+    startBoardRef.current = cloneBoard(alchemy.board);
+    setOrder(createOrder());
+  };
+
   const replaceAlchemyOrder = () => {
     if (alchemy.busy) return;
     const board = createBoard();
@@ -267,6 +299,7 @@ export function useGame() {
     practice,
     alchemy,
     retryAlchemy,
+    nextAlchemyOrder,
     replaceAlchemyOrder,
   };
 }
